@@ -53,6 +53,13 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
 
+    private final ActivityResultLauncher<Void> takePhotoLauncher =
+            registerForActivityResult(new ActivityResultContracts.TakePicturePreview(), bitmap -> {
+                if (bitmap == null) return;
+                previewImage.setImageBitmap(bitmap);
+                classifyImage(bitmap);
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -68,6 +75,7 @@ public class MainActivity extends AppCompatActivity {
         resultText = findViewById(R.id.resultText);
         confidenceText = findViewById(R.id.confidenceText);
         Button selectImageButton = findViewById(R.id.selectImageButton);
+        Button takePhotoButton = findViewById(R.id.takePhotoButton);
 
         try {
             interpreter = new Interpreter(loadModelFile());
@@ -78,18 +86,21 @@ public class MainActivity extends AppCompatActivity {
         }
 
         selectImageButton.setOnClickListener(view -> pickImageLauncher.launch("image/*"));
+        takePhotoButton.setOnClickListener(view -> takePhotoLauncher.launch(null));
     }
 
     private Bitmap loadBitmapFromUri(Uri uri) throws IOException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.Source source = ImageDecoder.createSource(getContentResolver(), uri);
-            return ImageDecoder.decodeBitmap(source);
+            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
         }
         return MediaStore.Images.Media.getBitmap(getContentResolver(), uri);
     }
 
     private ByteBuffer loadModelFile() throws IOException {
-        try (InputStream inputStream = getResources().openRawResource(R.drawable.model_unquant)) {
+        try (InputStream inputStream = getResources().openRawResource(R.raw.model_unquant)) {
             byte[] modelBytes = new byte[inputStream.available()];
             int bytesRead = inputStream.read(modelBytes);
             if (bytesRead <= 0) throw new IOException("Empty model file");
@@ -103,7 +114,7 @@ public class MainActivity extends AppCompatActivity {
 
     private List<String> loadLabels() throws IOException {
         List<String> outputLabels = new ArrayList<>();
-        try (InputStream inputStream = getResources().openRawResource(R.drawable.labels);
+        try (InputStream inputStream = getResources().openRawResource(R.raw.labels);
              BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
             String line;
             while ((line = reader.readLine()) != null) {
@@ -124,7 +135,9 @@ public class MainActivity extends AppCompatActivity {
         int inputHeight = inputShape[1];
         int inputWidth = inputShape[2];
 
-        Bitmap scaledBitmap = Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true);
+        // Ensure we are working with a software bitmap for pixel access
+        Bitmap softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+        Bitmap scaledBitmap = Bitmap.createScaledBitmap(softwareBitmap, inputWidth, inputHeight, true);
         ByteBuffer inputBuffer = ByteBuffer.allocateDirect(4 * inputWidth * inputHeight * 3).order(ByteOrder.nativeOrder());
 
         for (int y = 0; y < inputHeight; y++) {
